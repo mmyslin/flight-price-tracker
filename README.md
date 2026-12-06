@@ -45,7 +45,10 @@ read/write the same Sheet.
   miles shown separately, with `awardFees` counted inside cashPaid.
 - Multi-segment bookings carry the whole cost on the **first segment** so sums
   don't double-count.
-- `status`: active / flown / canceled — dashboard shows only future `active` flights.
+- `status`: active / flown / canceled / work — dashboard shows future flights that
+  aren't `canceled`. `work` marks work-paid trips: entered by hand, one row per
+  leg, no cost columns. They show on the dashboard (tagged "Work") but are never
+  price-checked or alerted on, and the Gmail sync never touches them.
 - Rebooking wins go in the **Savings** tab; the dashboard tallies them.
 
 ## Automated price check (GitHub Actions)
@@ -55,7 +58,7 @@ UTC ≈ 7:30am Pacific). For each upcoming `active` cash-fare flight (award flig
 `milesPaid` set are skipped — their price stays a manual/personal lookup), it opens
 Google Flights headlessly, switches the cabin-class filter to **"Economy (exclude
 Basic)"** (matches United's real Standard/Economy tier — see Conventions), reads the
-lowest fare, and writes it to the Sheet's `currentPrice` column — shifting the prior
+fare for the booked flight (matched by its `departTime`), and writes it to the Sheet's `currentPrice` column — shifting the prior
 value into `previousPrice` first so the dashboard's trend arrow (↗/↘) stays accurate.
 `priceCheckDate` is stamped with today's date on every successful write, so a stale
 `currentPrice` (selector broke, flight got skipped) is easy to spot at a glance. It

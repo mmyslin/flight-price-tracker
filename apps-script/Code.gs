@@ -72,6 +72,13 @@ function syncFlights() {
   const existing = readExistingFlights_(sh);
   const win = existing.size ? SYNC_LOOKBACK_DAYS + 'd' : '1y';
 
+  // Work-paid trips (status "work") are hand-entered, one row per leg, and
+  // never price-checked. Sync leaves them alone entirely: an upsert would
+  // overwrite status back to "active" (no sourceEmail on a hand-entered row
+  // reads as a newer email), which would start price checks and alerts on a
+  // fare we didn't pay; and a credit on one isn't our savings.
+  const isWork = conf => (existing.get(String(conf)) || {}).status === 'work';
+
   // 1. Gather booking state per confirmation, processing messages oldest →
   //    newest so re-ticketed changes (same conf, new flight/date) win.
   const bookings = {};   // conf → flight object
@@ -86,18 +93,18 @@ function syncFlights() {
     .forEach(m => {
       const conf = matchOne_(m.body, /Confirmation number:\s*([A-Z0-9]{6})/i) ||
                    matchOne_(m.subject, /\(([A-Z0-9]{6})\)/);
-      markCanceled_(conf, bookings, sh, existing);
+      if (!isWork(conf)) markCanceled_(conf, bookings, sh, existing);
     });
   collectMessages_('from:alaskaair.com subject:(canceled OR cancelled) newer_than:' + win)
     .forEach(m => {
       const conf = matchOne_(stripHtml_(m.html), /Confirmation code:\s*\n?\s*([A-Z]{6})/i);
-      markCanceled_(conf, bookings, sh, existing);
+      if (!isWork(conf)) markCanceled_(conf, bookings, sh, existing);
     });
 
   // 3. FUTURE FLIGHTS ONLY: drop past and canceled bookings.
   const todayIso = isoDate_(new Date());
   const future = Object.values(bookings).filter(f =>
-    f.date && f.date >= todayIso && f.status !== 'canceled');
+    f.date && f.date >= todayIso && f.status !== 'canceled' && !isWork(f.confirmation));
 
   future.forEach(f => upsertFlight_(ss, f));
 
@@ -120,7 +127,7 @@ function syncFlights() {
       // Two templates seen: rebooking credit reads "$28.02"; a straight
       // cancellation-to-credit reads "Ticket Value USD93.4" (no $, 1 decimal).
       const amt = matchNum_(m.body, /(?:\$|USD)\s?([\d,]+\.\d{1,2})/);
-      if (!conf || !amt) return;
+      if (!conf || !amt || isWork(conf)) return;
       if (/Transaction summary/i.test(m.body)) {
         markCanceled_(conf, bookings, sh, existing);
         return;

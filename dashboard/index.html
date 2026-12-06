@@ -101,6 +101,8 @@
   .secondary { color: var(--text-secondary); font-family: var(--mono); font-size: 12.5px; }
   .total { font-weight: 650; }
   .total .mi { color: var(--miles); }
+  .work-tag { font-size: 11px; font-weight: 600; padding: 1px 8px; border-radius: 999px;
+    border: 1px solid var(--border); color: var(--text-secondary); }
   .price-down { color: var(--good); font-weight: 650; }
   .price-up   { color: var(--bad);  font-weight: 650; }
   .credit-note { font-size: 11.5px; color: var(--text-muted); white-space: nowrap;
@@ -239,6 +241,7 @@ function trendArrow(current, previous) {
 }
 
 function currentPriceCell(f) {
+  if (f.status === "work") return `<span class="muted" title="Work-paid — not price-checked">—</span>`;
   if (f.currentMiles) {
     const delta = f.currentMiles - (f.milesPaid || 0);
     const cls = delta <= -MILES_THRESHOLD ? "price-down" : delta >= MILES_THRESHOLD ? "price-up" : "secondary";
@@ -286,6 +289,9 @@ function render(data, live) {
     const totalParts = [];
     if (totalUsd(f)) totalParts.push(fmtUsd(totalUsd(f)));
     if (f.milesPaid) totalParts.push(`<span class="mi">${fmtMiles(f.milesPaid)}</span>`);
+    // Work-paid trips (status "work") are shown for the itinerary only: no
+    // cost of ours to total, and check-prices / alerts skip them.
+    if (f.status === "work") totalParts.push(`<span class="work-tag">Work</span>`);
     return `<tr class="${f._newTrip ? "trip-start" : ""}">
       <td>${fmtDate(f.date)}</td>
       <td class="secondary">${fmtTime(f.departTime)}</td>
