@@ -35,7 +35,7 @@ async function loadFlights(sheets) {
   });
   const [header, ...rows] = res.data.values;
   const col = Object.fromEntries(header.map((name, i) => [name, i]));
-  const required = ['airline', 'date', 'origin', 'destination', 'status', 'milesPaid', 'currentPrice'];
+  const required = ['airline', 'date', 'departTime', 'origin', 'destination', 'status', 'milesPaid', 'currentPrice'];
   const missing = required.filter((name) => col[name] === undefined);
   if (missing.length) {
     throw new Error(`Sheet header row is missing expected column(s): ${missing.join(', ')} (found: ${header.join(', ')})`);
@@ -47,6 +47,7 @@ async function loadFlights(sheets) {
       rowNum: i + 2,
       airline: row[col.airline] || '',
       date: row[col.date] || '',
+      departTime: row[col.departTime] || '',
       origin: row[col.origin] || '',
       destination: row[col.destination] || '',
       status: row[col.status] || '',
@@ -63,9 +64,10 @@ async function loadFlights(sheets) {
     );
 }
 
-// Reads the top listed fare's aria-label ("94 US dollars"), riding out
-// Google's transient "Oops, something went wrong" error panel by doing what
-// its own Reload button does. Returns null if no fare ever renders.
+// Waits for any fare to render (returns the top listed fare's aria-label,
+// e.g. "94 US dollars" — a readiness check, NOT our flight's price), riding
+// out Google's transient "Oops, something went wrong" error panel by doing
+// what its own Reload button does. Returns null if no fare ever renders.
 async function readTopFare(page) {
   const priceEl = page.locator('span[aria-label$="US dollars"]').first();
   for (let tries = 0; tries < 3; tries++) {
@@ -78,7 +80,64 @@ async function readTopFare(page) {
   return null;
 }
 
+// Normalizes a departure time to "11:25 AM" form. The Sheet stores 24h
+// "HH:MM" (Apps Script's to24h_), but Sheets may hand it back reformatted
+// ("11:25:00", "11:25 AM"), so accept any of those. Returns null if unparseable.
+function toClockLabel(t) {
+  const m = String(t).trim().match(/^(\d{1,2}):(\d{2})(?::\d{2})?\s*([ap])?\.?m?\.?$/i);
+  if (!m) return null;
+  let h = Number(m[1]);
+  const ampm = m[3] ? m[3].toUpperCase() + 'M' : h >= 12 ? 'PM' : 'AM';
+  if (!m[3]) h = h % 12 || 12;
+  return `${h}:${m[2]} ${ampm}`;
+}
+
+// Reads the fare for the BOOKED flight: the result row whose aria-label says
+// "Leaves <airport> at <departTime>". Results are sorted by Google's "Best"
+// ranking, not by price or by our flight, so the first price on the page is
+// whichever flight Google ranked first — that's how a $144 fare for a
+// different United nonstop got recorded against an 11:25 AM flight that was
+// still $174. Returns { price } or { error } describing what was on the page.
+async function readBookedFare(page, clockLabel) {
+  const read = () =>
+    page.locator('[aria-label*="US dollars"][aria-label*="Leaves "]').evaluateAll((els) =>
+      els.map((e) => e.getAttribute('aria-label').replace(/\s+/g, ' ')));
+  let labels = await read();
+  const findMatch = () => labels.find((l) => {
+    const m = l.match(/Leaves .*? at (\d{1,2}:\d{2} [AP]M)/);
+    return m && m[1] === clockLabel;
+  });
+  let match = findMatch();
+  if (!match) {
+    // Long result lists hide later departures behind a "more flights" toggle.
+    const more = page.getByRole('button', { name: /more flights/i }).first();
+    if (await more.count()) {
+      await more.click({ timeout: 10000 }).catch(() => {});
+      await page.waitForTimeout(1500);
+      labels = await read();
+      match = findMatch();
+    }
+  }
+  if (!match) {
+    const seen = labels
+      .map((l) => (l.match(/Leaves .*? at (\d{1,2}:\d{2} [AP]M)/) || [])[1])
+      .filter(Boolean);
+    return { error: `no ${clockLabel} departure in results (saw: ${[...new Set(seen)].join(', ') || 'none'})` };
+  }
+  const price = parseInt((match.match(/([\d,]+) US dollars/) || [])[1]?.replace(/,/g, ''), 10);
+  if (!Number.isFinite(price)) return { error: `couldn't parse price from "${match}"` };
+  return { price };
+}
+
 async function checkPrice(browser, flight) {
+  const clockLabel = toClockLabel(flight.departTime);
+  if (!clockLabel) {
+    // Without the booked departure time we can't tell our flight from the
+    // airline's other nonstops that day — skip rather than record a wrong fare.
+    console.warn(`  ${flight.origin}->${flight.destination} ${flight.date}: unusable departTime "${flight.departTime}"`);
+    return null;
+  }
+
   // "airlines" suffix matters: a bare "alaska" reads as the STATE to
   // Google's query parser, which then fails to parse the whole query and
   // dumps the session on the Flights homepage — no results, no prices.
@@ -125,8 +184,9 @@ async function checkPrice(browser, flight) {
         // No exclude-Basic tier offered for this airline: fall back to the
         // default lowest-economy fare rather than failing the run.
         console.warn(`  NOTE ${flight.origin}->${flight.destination} ${flight.date}: no "exclude Basic" option offered — using lowest economy fare`);
-        const price = parseInt(baseline, 10);
-        if (!Number.isFinite(price)) throw new Error(`couldn't parse price from "${baseline}"`);
+        await page.keyboard.press('Escape').catch(() => {});
+        const { price, error } = await readBookedFare(page, clockLabel);
+        if (error) throw new Error(error);
         return price;
       }
 
@@ -149,11 +209,9 @@ async function checkPrice(browser, flight) {
       await page.reload({ waitUntil: 'domcontentloaded' });
       await page.waitForLoadState('networkidle', { timeout: 10000 }).catch(() => {});
 
-      const ariaLabel = await readTopFare(page);
-      if (ariaLabel == null) throw new Error('no price rendered after cabin filter');
-      const price = parseInt(ariaLabel, 10);
-      if (!Number.isFinite(price)) throw new Error(`couldn't parse price from "${ariaLabel}"`);
-
+      if ((await readTopFare(page)) == null) throw new Error('no price rendered after cabin filter');
+      const { price, error } = await readBookedFare(page, clockLabel);
+      if (error) throw new Error(error);
       return price;
     } catch (err) {
       console.warn(`  attempt ${attempt} failed for ${flight.origin}->${flight.destination} ${flight.date}: ${err.message.split('\n')[0]}`);

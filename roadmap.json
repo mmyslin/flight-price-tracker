@@ -1,0 +1,48 @@
+{
+  "project": "Flight Tracker",
+  "updated_at": "2026-07-19T21:04:18Z",
+  "items": [
+    {
+      "id": "sheet-source-of-truth",
+      "title": "Google Sheet as source of truth",
+      "status": "done",
+      "notes": "All price/route data lives in the Sheet; app reads from it.",
+      "updated_at": "2026-07-10T15:00:00Z"
+    },
+    {
+      "id": "apps-script-sync",
+      "title": "Apps Script sync job",
+      "status": "done",
+      "notes": "Scheduled Apps Script pulls fares into the Sheet.",
+      "updated_at": "2026-07-12T15:00:00Z"
+    },
+    {
+      "id": "dashboard-deploy",
+      "title": "Dashboard on Vercel",
+      "status": "done",
+      "notes": "Static dashboard reads the Sheet, deployed via vercel.json.",
+      "updated_at": "2026-07-17T16:55:00Z"
+    },
+    {
+      "id": "price-mcp-server",
+      "title": "Price MCP server",
+      "status": "in_progress",
+      "notes": "v2: expose live fare lookups as MCP tools.",
+      "updated_at": "2026-07-19T18:05:00Z"
+    },
+    {
+      "id": "price-drop-alerts",
+      "title": "Price-drop alerts",
+      "status": "next",
+      "notes": "v2: notify when a tracked route drops below a threshold.",
+      "updated_at": "2026-07-19T09:00:00Z"
+    },
+    {
+      "id": "multi-passenger",
+      "title": "Multi-passenger fare tracking",
+      "status": "backlog",
+      "notes": "",
+      "updated_at": "2026-07-19T09:00:00Z"
+    }
+  ]
+}
